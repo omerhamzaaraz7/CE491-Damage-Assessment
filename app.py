@@ -2,7 +2,7 @@ import os, io, hashlib
 from pathlib import Path
 from xml.sax.saxutils import escape
 import streamlit as st
-from engine import Engine, building_scenario
+from engine import Engine, building_scenario, ENGINE_VERSION
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Image as PDFImage, PageBreak
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.pdfbase import pdfmetrics
@@ -15,20 +15,23 @@ st.markdown("""<style>
 .ce-hero h1{color:white;font-size:2rem;margin:8px 0}.ce-hero p{color:#dbeafe;margin:0}
 .ce-kicker{font-size:.75rem;letter-spacing:.15em;font-weight:700;color:#9ed9ef}
 [data-testid="stMetric"]{border:1px solid #dbe3eb;border-radius:12px;padding:14px}
-</style><div class="ce-hero"><div class="ce-kicker">CE491 / STRUCTURAL ENGINEERING / V2.3</div><h1>Deprem Sonrası Hasar Analizi</h1><p>Görüntü tabanlı eleman analizi ve betonarme yapı ön değerlendirmesi</p></div>""",unsafe_allow_html=True)
+</style><div class="ce-hero"><div class="ce-kicker">CE491 / STRUCTURAL ENGINEERING / V2.4</div><h1>Deprem Sonrası Hasar Analizi</h1><p>Görüntü tabanlı eleman analizi ve betonarme yapı ön değerlendirmesi</p></div>""",unsafe_allow_html=True)
 a,b,c=st.columns(3)
 a.metric('01 · Görüntü','Çoklu analiz'); b.metric('02 · Eleman','O–D'); c.metric('03 · Yapı','Kategori 1')
 st.warning('Araştırma amaçlı ön değerlendirme. Resmî hasar tespiti veya binaya giriş izni değildir. Tespit bulunmaması güvenlik göstergesi değildir.')
 with st.sidebar:
     st.header('CE491 | Analiz merkezi')
-    st.caption('V2.3 • Betonarme yapılar • CPU')
+    st.caption('V2.4 • Betonarme yapılar • CPU')
     st.markdown('**İş akışı**  \n01 Fotoğraf yükleme  \n02 Görüntü analizi  \n03 Yapı bilgileri  \n04 PDF raporu')
     st.divider()
     st.markdown('**Hasar haritası renkleri**  \n🟡 Çatlak  \n🔴 Beton / diğer  \n🔵 Donatı  \n🟠 Bölgesel analiz / YOLO')
     st.caption('Renkler model adaylarını gösterir; doğrulanmış fiziksel ölçüm değildir.')
 st.header('01 / Görüntü yükleme')
 st.caption('Aynı yapıya ait, net ve farklı elemanları gösteren fotoğraflar seçin. En fazla 6 fotoğraf; analiz çözünürlüğü 1280 piksel.')
-root='models-v1'
+root='models-v1:ui-2.4:engine-'+ENGINE_VERSION
+if ENGINE_VERSION != '2.4':
+    st.error('Engine sürümü uyumsuz. app.py ve engine.py birlikte güncellenmeli.'); st.stop()
+st.caption('Arayüz 2.4 | Motor '+ENGINE_VERSION)
 
 @st.cache_resource
 def load(root):
@@ -51,7 +54,10 @@ if st.button('Analizi başlat',disabled=not files,type='primary'):
     for idx,f in enumerate(files):
         try:
             with st.spinner(f'{f.name} analiz ediliyor…'): results.append((f.name,engine.analyze(f.getvalue())))
-        except Exception as e: st.error(f'{f.name}: {e}')
+        except Exception as e:
+            st.error(f'{f.name}: {e}')
+            with st.expander('Teknik hata ayrıntısı', expanded=True):
+                st.exception(e)
         progress.progress((idx+1)/len(files),text=f'{idx+1}/{len(files)} fotoğraf işlendi')
     st.session_state['results']=(root,key,results,engine.meta)
 saved=st.session_state.get('results')
@@ -61,7 +67,7 @@ if not results: st.stop()
 st.header('02 / Eleman analiz sonuçları')
 a,b,c=st.columns(3)
 a.metric('İşlenen fotoğraf',f'{len(results)}/{len(files)}'); b.metric('Belirsiz ön derece',sum(r['grade']=='undetermined' for _,r in results)); c.metric('Toplam çıkarım',f'{sum(r["seconds"] for _,r in results):.2f} sn')
-labels={'crack':'Çatlak','concrete':'Beton / diğer','rebar':'YOLO destekli donatı','Multiscale':'Bölgesel analiz','YOLO':'Hasar türü','Orijinal':'Orijinal'}
+labels={'crack':'Çatlak','concrete':'Beton / diğer','rebar':'V2.4 | ROI donatı haritası','Multiscale':'Bölgesel analiz','YOLO':'Hasar türü','Orijinal':'Orijinal'}
 for i,(name,r) in enumerate(results):
     with st.expander(f'{name} | Tahmin: {r["prediction"]} | Öncelik: {r["priority"]}',expanded=i==0):
         a,b,c=st.columns(3); a.metric('Model tahmini',r['prediction']); b.metric('Ön derece',r['grade']); c.metric('Süre',f'{r["seconds"]:.2f} sn')
@@ -69,6 +75,8 @@ for i,(name,r) in enumerate(results):
         for col,(k,img) in zip(st.columns(3),list(r['images'].items())[:3]): col.image(img,caption=labels[k],use_container_width=True)
         for col,(k,img) in zip(st.columns(3),list(r['images'].items())[3:]): col.image(img,caption=labels[k],use_container_width=True)
         st.caption('Donatı haritası: mavi = YOLO bölgesindeki segmentasyon; turuncu kutu = YOLO donatı adayı. Bölge dışı maskeler gösterilmez. Örtüşme doğrulama değildir.')
+        st.write('Donatı ROI tanısı:',r['rebar_alignment'])
+        if not r['rebar_alignment']['overlap_px']: st.info('YOLO bölgesinde donatı maskesi bulunamadı; kutular yalnızca adaydır.')
         st.write('YOLO adayları:',r['findings']); st.dataframe(r['evidence']); st.caption(r['reason'])
         if r['errors']: st.error('; '.join(r['errors']))
 st.header('03 / Yapı hasarı ön değerlendirmesi')
@@ -93,7 +101,7 @@ def pdf():
     buf=io.BytesIO(); font='/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'; pdfmetrics.registerFont(TTFont('CE491',font)); styles=getSampleStyleSheet()
     for s in styles.byName.values(): s.fontName='CE491'
     def para(t,style='BodyText'): return Paragraph(escape(str(t)),styles[style])
-    story=[para('CE491 — Hasar analizi / V2.3','Title'),para('Deneysel ön değerlendirme. Resmî hasar tespiti veya giriş izni değildir.'),para('Yapı: '+scenario['scenario']),para(scenario['reason']),Spacer(1,12)]
+    story=[para('CE491 — Hasar analizi / V2.4','Title'),para('Deneysel ön değerlendirme. Resmî hasar tespiti veya giriş izni değildir.'),para('Yapı: '+scenario['scenario']),para(scenario['reason']),Spacer(1,12)]
     for name,r in results:
         story.extend([PageBreak(),para(name,'Heading2'),para(f"Tahmin: {r['prediction']} | Ön derece: {r['grade']} | Öncelik: {r['priority']} | {r['seconds']:.2f} sn"),para(r['reason']),para(str(r['findings'])),para('Donatı: mavi YOLO bölgesindeki segmentasyon, turuncu YOLO kutusu. Bölge dışı maskeler gösterilmez. Örtüşme doğrulama değildir.'),para('; '.join(r['errors']))])
         for k,img in r['images'].items():
