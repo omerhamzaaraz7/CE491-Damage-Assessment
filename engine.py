@@ -22,6 +22,7 @@ def release_model(name):
             finally:
                 tmp.unlink(missing_ok=True)
     return path
+ENGINE_VERSION="2.4"
 CLASSES=['O','A','B','C','D','SIVA']
 # Candidate evidence is NOT a verified engineering measurement.
 import re
@@ -109,7 +110,7 @@ def align_rebar(rgb, masks, boxes):
     for mask in masks: raw |= mask
     for k,v,xy in boxes:
         if k not in ('exposed_rebar','rebar_buckling','rebar_fracture') or v<.25: continue
-        x1,y1,x2,y2=xy; dx=.12*(x2-x1); dy=.12*(y2-y1)
+        x1,y1,x2,y2=xy; dx=0; dy=0
         a=max(0,int(np.floor(x1-dx))); b=max(0,int(np.floor(y1-dy))); c=min(w,int(np.ceil(x2+dx))); d=min(h,int(np.ceil(y2+dy)))
         if c>a and d>b: roi[b:d,a:c]=True
     supported=raw & roi; independent=raw & ~roi
@@ -194,7 +195,7 @@ class Engine:
         except Exception as e: errors.append(str(e))
         # Refine only inside YOLO rebar candidates; never paint a box as a mask.
         refined=[]
-        for k,v,xy in sorted(rebar_boxes,key=lambda b:b[1],reverse=True)[:20]:
+        for k,v,xy in sorted(rebar_boxes,key=lambda b:b[1],reverse=True):
             if k not in ('exposed_rebar','rebar_buckling','rebar_fracture') or v<.25: continue
             x1,y1,x2,y2=xy; dx=.12*(x2-x1); dy=.12*(y2-y1)
             a=max(0,int(np.floor(x1-dx))); b=max(0,int(np.floor(y1-dy))); c=min(w,int(np.ceil(x2+dx))); d=min(h,int(np.ceil(y2+dy)))
@@ -208,7 +209,9 @@ class Engine:
                         merged[b:d,a:c] |= cv2.resize(mask,(c-a,d-b),interpolation=cv2.INTER_NEAREST)>.5
                 refined.append(merged)
             except Exception as e: errors.append('Rebar ROI: '+str(e))
-        layers['rebar'], alignment=align_rebar(rgb,rebar_masks+refined,rebar_boxes)
+        layers['rebar'], alignment=align_rebar(rgb,refined,rebar_boxes)
+        alignment["roi_runs"]=len(refined)
+        alignment["raw_mask_px"]=int(np.logical_or.reduce(rebar_masks).sum()) if rebar_masks else 0
         pred,grade,priority,yr=combine_yolo(pred,grade,priority,det)
         if errors: grade='undetermined'; priority='review'
         return dict(rebar_alignment=alignment,prediction=pred,grade=grade,priority=priority,confidence=confidence,raw=a['prediction'],reason=reason+'; '+yr,errors=errors,evidence=evidence,findings=[(k,v) for k,v in det if v>=.25],seconds=time.perf_counter()-t,images={'Orijinal':im,**{k:Image.fromarray(v) for k,v in layers.items()},'Multiscale':crop_image,'YOLO':yimg})
