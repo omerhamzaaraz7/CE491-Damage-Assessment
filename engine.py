@@ -22,7 +22,7 @@ def release_model(name):
             finally:
                 tmp.unlink(missing_ok=True)
     return path
-ENGINE_VERSION="2.8"
+ENGINE_VERSION="2.9"
 from rebar_context import filter_rebar
 from tiling import tiled_masks
 CLASSES=['O','A','B','C','D','SIVA']
@@ -80,7 +80,7 @@ def combine_yolo(pred, grade, priority, det, error=''):
     if pred in ('O','A','SIVA') and (physical or severe): return pred,'undetermined','high','YOLO conflict with low prediction'
     if pred=='B' and severe: return pred,'undetermined','high','YOLO severe candidate'
     return pred,grade,priority,'baseline retained; YOLO evidence only'
-# Category 1 RC scenario only — source PDF pp.9–10, Figure 2.8.
+# Category 1 RC scenario only — source PDF pp.9–10, Figure 2.9.
 # Inputs are explicit hypothetical/observed facts, never inferred from unrelated photos.
 def building_scenario(elements, *, category=None, exterior=None, complete=False, nonstructural=None, post2011_4708=None):
     def out(s,why): return {'scenario':s,'reason':why,'official_grade':False}
