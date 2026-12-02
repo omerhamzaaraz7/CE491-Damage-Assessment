@@ -22,7 +22,8 @@ def release_model(name):
             finally:
                 tmp.unlink(missing_ok=True)
     return path
-ENGINE_VERSION="2.6"
+ENGINE_VERSION="2.7"
+from tiling import tiled_masks
 CLASSES=['O','A','B','C','D','SIVA']
 # Candidate evidence is NOT a verified engineering measurement.
 import re
@@ -209,7 +210,23 @@ class Engine:
                         merged[roi_y1:roi_y2,roi_x1:roi_x2] |= cv2.resize(mask,(roi_x2-roi_x1,roi_y2-roi_y1),interpolation=cv2.INTER_NEAREST)>.5
                 refined.append(merged)
             except Exception as e: errors.append('Rebar ROI: '+str(e))
+        tile_stats={}; tile_evidence=[]
+        for key,model in self.models.items():
+            try:
+                found,runs=tiled_masks(model,rgb,key,None)
+                tile_stats[key]={'runs':runs,'labels':len(found)}
+                for label,mask,score in found:
+                    layer='rebar' if key=='rebar' else ('crack' if 'crack' in label.lower() else 'concrete')
+                    if key=='rebar': rebar_masks.append(mask)
+                    else:
+                        color={'crack':(255,180,0),'concrete':(255,70,70)}[layer]
+                        layers[layer][mask]=(rgb[mask]*.45+np.array(color)*.55).astype(np.uint8)
+                    tile_evidence.append(dict(model=key,label=label,score=score,area_px=int(mask.sum()),source='tile_union_candidate'))
+            except Exception as e:
+                tile_stats[key]={'error':str(e)}
         layers['rebar'], alignment=align_rebar(rgb,rebar_masks+refined,rebar_boxes)
+        alignment['tile_diagnostics']=tile_stats
+        alignment['tile_candidates']=tile_evidence
         alignment["roi_runs"]=len(refined)
         alignment["raw_mask_px"]=int(np.logical_or.reduce(rebar_masks).sum()) if rebar_masks else 0
         pred,grade,priority,yr=combine_yolo(pred,grade,priority,det)
