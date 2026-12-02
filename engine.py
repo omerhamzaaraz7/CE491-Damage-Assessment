@@ -22,8 +22,7 @@ def release_model(name):
             finally:
                 tmp.unlink(missing_ok=True)
     return path
-ENGINE_VERSION="2.9"
-from rebar_context import filter_rebar
+ENGINE_VERSION="2.9.4"
 from tiling import tiled_masks
 CLASSES=['O','A','B','C','D','SIVA']
 # Candidate evidence is NOT a verified engineering measurement.
@@ -80,7 +79,7 @@ def combine_yolo(pred, grade, priority, det, error=''):
     if pred in ('O','A','SIVA') and (physical or severe): return pred,'undetermined','high','YOLO conflict with low prediction'
     if pred=='B' and severe: return pred,'undetermined','high','YOLO severe candidate'
     return pred,grade,priority,'baseline retained; YOLO evidence only'
-# Category 1 RC scenario only — source PDF pp.9–10, Figure 2.9.
+# Category 1 RC scenario only — source PDF pp.9–10, Figure 2.8.
 # Inputs are explicit hypothetical/observed facts, never inferred from unrelated photos.
 def building_scenario(elements, *, category=None, exterior=None, complete=False, nonstructural=None, post2011_4708=None):
     def out(s,why): return {'scenario':s,'reason':why,'official_grade':False}
@@ -106,7 +105,7 @@ def building_scenario(elements, *, category=None, exterior=None, complete=False,
         return out('Ağır Hasar','At least one vertical D or two vertical C on same floor')
     return out('Orta Hasar','C/D present; vertical heavy threshold not met')
 
-def align_rebar(rgb, masks, boxes, concrete):
+def align_rebar(rgb, masks, boxes):
     """Visual agreement only; boxes are not pixel-level damage labels."""
     h,w=rgb.shape[:2]; roi=np.zeros((h,w),bool); raw=np.zeros_like(roi)
     for mask in masks: raw |= mask
@@ -115,7 +114,6 @@ def align_rebar(rgb, masks, boxes, concrete):
         x1,y1,x2,y2=xy; dx=0; dy=0
         a=max(0,int(np.floor(x1-dx))); b=max(0,int(np.floor(y1-dy))); c=min(w,int(np.ceil(x2+dx))); d=min(h,int(np.ceil(y2+dy)))
         if c>a and d>b: roi[b:d,a:c]=True
-    raw, uncertain, components = filter_rebar(rgb, raw, roi, concrete)
     supported=raw & roi; independent=raw & ~roi
     out=rgb.copy()
     for mask,color in [(independent,(35,210,190)),(supported,(35,100,255))]:
@@ -124,7 +122,7 @@ def align_rebar(rgb, masks, boxes, concrete):
     for k,v,xy in boxes:
         if k in ('exposed_rebar','rebar_buckling','rebar_fracture') and v>=.25:
             draw.rectangle(xy,outline='orange',width=max(2,w//250))
-    return np.array(im), {'overlap_px':int(supported.sum()),'independent_px':int(independent.sum()),'yolo_roi_px':int(roi.sum()),'uncertain_px':int(uncertain.sum()),'components':components}
+    return np.array(im), {'overlap_px':int(supported.sum()),'independent_px':int(independent.sum()),'yolo_roi_px':int(roi.sum())}
 
 class Engine:
     def __init__(self):
@@ -226,7 +224,7 @@ class Engine:
                     tile_evidence.append(dict(model=key,label=label,score=score,area_px=int(mask.sum()),source='tile_union_candidate'))
             except Exception as e:
                 tile_stats[key]={'error':str(e)}
-        layers['rebar'], alignment=align_rebar(rgb,rebar_masks+refined,rebar_boxes,np.any(layers['concrete']!=rgb,axis=2))
+        layers['rebar'], alignment=align_rebar(rgb,rebar_masks+refined,rebar_boxes)
         alignment['tile_diagnostics']=tile_stats
         alignment['tile_candidates']=tile_evidence
         alignment["roi_runs"]=len(refined)
