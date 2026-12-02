@@ -22,7 +22,7 @@ def release_model(name):
             finally:
                 tmp.unlink(missing_ok=True)
     return path
-ENGINE_VERSION="2.5"
+ENGINE_VERSION="2.5.1"
 CLASSES=['O','A','B','C','D','SIVA']
 # Candidate evidence is NOT a verified engineering measurement.
 import re
@@ -115,7 +115,7 @@ def align_rebar(rgb, masks, boxes):
         if c>a and d>b: roi[b:d,a:c]=True
     supported=raw & roi; independent=raw & ~roi
     out=rgb.copy()
-    for mask,color in [(supported,(35,100,255))]:
+    for mask,color in [(independent,(35,210,190)),(supported,(35,100,255))]:
         out[mask]=(out[mask]*.35+np.array(color)*.65).astype(np.uint8)
     im=Image.fromarray(out); draw=ImageDraw.Draw(im)
     for k,v,xy in boxes:
@@ -209,7 +209,7 @@ class Engine:
                         merged[roi_y1:roi_y2,roi_x1:roi_x2] |= cv2.resize(mask,(roi_x2-roi_x1,roi_y2-roi_y1),interpolation=cv2.INTER_NEAREST)>.5
                 refined.append(merged)
             except Exception as e: errors.append('Rebar ROI: '+str(e))
-        layers['rebar'], alignment=align_rebar(rgb,refined,rebar_boxes)
+        layers['rebar'], alignment=align_rebar(rgb,rebar_masks+refined,rebar_boxes)
         alignment["roi_runs"]=len(refined)
         alignment["raw_mask_px"]=int(np.logical_or.reduce(rebar_masks).sum()) if rebar_masks else 0
         pred,grade,priority,yr=combine_yolo(pred,grade,priority,det)
