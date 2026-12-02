@@ -22,7 +22,8 @@ def release_model(name):
             finally:
                 tmp.unlink(missing_ok=True)
     return path
-ENGINE_VERSION="2.9.5"
+ENGINE_VERSION="2.9.6"
+from rebar_fusion import fuse_rebar
 from tiling import tiled_masks
 CLASSES=['O','A','B','C','D','SIVA']
 # Candidate evidence is NOT a verified engineering measurement.
@@ -194,7 +195,14 @@ class Engine:
                 k=self.yolo.names[int(b.cls.item())]; v=float(b.conf.item()); xy=b.xyxy[0].tolist(); det.append((k,v)); rebar_boxes.append((k,v,xy))
                 if v>=.25: draw.rectangle(xy,outline='orange',width=max(2,w//250)); draw.text(tuple(xy[:2]),f'{k} {v:.2f}',fill='orange',stroke_width=2,stroke_fill='black')
         except Exception as e: errors.append(str(e))
-        # V1.0 rebar rendering above is retained unchanged. No ROI or tiling for rebar.
+        # Keep baseline grade evidence unchanged; experimental fusion is visual only.
+        def predict_roi(crop):
+            rr=self.models['rebar'].predict(cv2.cvtColor(crop,cv2.COLOR_RGB2BGR),imgsz=640,rect=False,conf=.25,device='cpu',retina_masks=True,verbose=False)[0]
+            if rr.masks is None: return []
+            return [cv2.resize(m,(crop.shape[1],crop.shape[0]),interpolation=cv2.INTER_NEAREST)>.5 for m in rr.masks.data.cpu().numpy()]
+        baseline_rebar=layers['rebar'].copy()
+        layers['rebar'], independent_rebar, fusion_stats=fuse_rebar(rgb,rebar_masks,rebar_boxes,predict_roi)
+
         tile_stats={}; tile_evidence=[]
         if 'damage' in self.models:
             try:
@@ -206,7 +214,8 @@ class Engine:
                     layers[layer][mask]=(rgb[mask]*.45+np.array(color)*.55).astype(np.uint8)
                     tile_evidence.append(dict(model='damage',label=label,score=score,area_px=int(mask.sum()),source='tile_union_candidate'))
             except Exception as e: tile_stats['damage']={'error':str(e)}
-        alignment={'method':'V1.0 direct segmentation','input_size':[w,h], 'imgsz':640,'conf':.25,'retina_masks':True,'roi_runs':0,'raw_mask_px':int(np.logical_or.reduce(rebar_masks).sum()) if rebar_masks else 0,'mask_count':len(rebar_masks),'model':self.meta.get('rebar',{}),'tile_diagnostics':tile_stats,'tile_candidates':tile_evidence}
+        alignment={'method':'V2.9.6 experimental fusion','input_size':[w,h], 'imgsz':640,'conf':.25,'retina_masks':True,'roi_runs':0,'raw_mask_px':int(np.logical_or.reduce(rebar_masks).sum()) if rebar_masks else 0,'mask_count':len(rebar_masks),'model':self.meta.get('rebar',{}),'tile_diagnostics':tile_stats,'tile_candidates':tile_evidence}
+        alignment.update(fusion_stats)
         pred,grade,priority,yr=combine_yolo(pred,grade,priority,det)
         if errors: grade='undetermined'; priority='review'
-        return dict(rebar_alignment=alignment,prediction=pred,grade=grade,priority=priority,confidence=confidence,raw=a['prediction'],reason=reason+'; '+yr,errors=errors,evidence=evidence,findings=[(k,v) for k,v in det if v>=.25],seconds=time.perf_counter()-t,images={'Orijinal':im,**{k:Image.fromarray(v) for k,v in layers.items()},'Multiscale':crop_image,'YOLO':yimg})
+        return dict(rebar_alignment=alignment,prediction=pred,grade=grade,priority=priority,confidence=confidence,raw=a['prediction'],reason=reason+'; '+yr,errors=errors,evidence=evidence,findings=[(k,v) for k,v in det if v>=.25],seconds=time.perf_counter()-t,images={'Orijinal':im,**{k:Image.fromarray(v) for k,v in layers.items()},'Multiscale':crop_image,'YOLO':yimg,'RebarBaseline':Image.fromarray(baseline_rebar),'RebarIndependent':Image.fromarray(independent_rebar)})
