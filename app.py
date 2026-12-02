@@ -21,23 +21,23 @@ st.markdown("""<style>
 .stButton button,.stDownloadButton button{border-radius:9px;font-weight:600}
 [data-testid="stExpander"]{border-radius:12px}
 [data-testid="stFileUploaderDropzone"]{border:1px dashed #64748b;border-radius:12px}
-</style><div class="ce-hero"><div class="ce-kicker">GEBZE TEKNİK ÜNİVERSİTESİ · CE491 / V2.9.6</div><h1>Yapısal Hasar Analiz Platformu</h1><p>Görüntü tabanlı eleman analizi ve betonarme yapı ön değerlendirmesi</p></div>""",unsafe_allow_html=True)
+</style><div class="ce-hero"><div class="ce-kicker">GEBZE TEKNİK ÜNİVERSİTESİ · CE491 / V2.9.7</div><h1>Yapısal Hasar Analiz Platformu</h1><p>Görüntü tabanlı eleman analizi ve betonarme yapı ön değerlendirmesi</p></div>""",unsafe_allow_html=True)
 a,b,c=st.columns(3)
 a.metric('01 · Görüntü','Çoklu analiz'); b.metric('02 · Eleman','O–D'); c.metric('03 · Yapı','Kategori 1')
 st.warning('Araştırma amaçlı ön değerlendirme. Resmî hasar tespiti veya binaya giriş izni değildir. Tespit bulunmaması güvenlik göstergesi değildir.')
 with st.sidebar:
     st.header('CE491 | Analiz merkezi')
-    st.caption('V2.9.6 • Betonarme yapılar • CPU')
+    st.caption('V2.9.7 • Betonarme yapılar • CPU')
     st.markdown('**İş akışı**  \n01 Fotoğraf yükleme  \n02 Görüntü analizi  \n03 Yapı bilgileri  \n04 PDF raporu')
     st.divider()
     st.markdown('**Hasar haritası renkleri**  \n🟡 Çatlak  \n🔴 Beton / diğer  \n🔵 Donatı  \n🟠 Bölgesel analiz / YOLO')
     st.caption('Renkler model adaylarını gösterir; doğrulanmış fiziksel ölçüm değildir.')
 st.header('01 / Görüntü yükleme')
 st.caption('Aynı yapıya ait, net ve farklı elemanları gösteren fotoğraflar seçin. En fazla 6 fotoğraf; orijinal görüntü çözünürlüğü korunur.')
-root='models-v1:ui-2.9.6:engine-'+ENGINE_VERSION
-if ENGINE_VERSION != '2.9.6':
+root='models-v1:ui-2.9.7:engine-'+ENGINE_VERSION
+if ENGINE_VERSION != '2.9.7':
     st.error('Engine sürümü uyumsuz. app.py ve engine.py birlikte güncellenmeli.'); st.stop()
-st.caption('Arayüz 2.9.6 | Motor '+ENGINE_VERSION)
+st.caption('Arayüz 2.9.7 | Motor '+ENGINE_VERSION)
 
 @st.cache_resource
 def load(root):
@@ -73,7 +73,7 @@ if not results: st.stop()
 st.header('02 / Eleman analiz sonuçları')
 a,b,c=st.columns(3)
 a.metric('İşlenen fotoğraf',f'{len(results)}/{len(files)}'); b.metric('Belirsiz ön derece',sum(r['grade']=='undetermined' for _,r in results)); c.metric('Toplam çıkarım',f'{sum(r["seconds"] for _,r in results):.2f} sn')
-labels={'crack':'Çatlak','concrete':'Beton / diğer','rebar':'V2.9.6 | Donatı aday haritası','Multiscale':'Bölgesel analiz','YOLO':'Hasar türü','Orijinal':'Orijinal','RebarBaseline':'V2.9.5 karşılaştırma','RebarIndependent':'Bağımsız belirsiz adaylar'}
+labels={'crack':'Çatlak','concrete':'Beton / diğer','rebar':'V2.9.7 | Donatı aday haritası','Multiscale':'Bölgesel analiz','YOLO':'Hasar türü','Orijinal':'Orijinal','RebarBaseline':'V2.9.5 karşılaştırma','RebarIndependent':'Bağımsız belirsiz adaylar'}
 for i,(name,r) in enumerate(results):
     with st.expander(f'{name} | Tahmin: {r["prediction"]} | Öncelik: {r["priority"]}',expanded=i==0):
         a,b,c=st.columns(3); a.metric('Model tahmini',r['prediction']); b.metric('Ön derece',r['grade']); c.metric('Süre',f'{r["seconds"]:.2f} sn')
@@ -81,7 +81,7 @@ for i,(name,r) in enumerate(results):
         for col,(k,img) in zip(st.columns(3),list(r['images'].items())[:3]): col.image(img,caption=labels[k],use_container_width=True)
         for col,(k,img) in zip(st.columns(3),list(r['images'].items())[3:]): col.image(img,caption=labels[k],use_container_width=True)
         for col,(k,img) in zip(st.columns(2),list(r['images'].items())[6:]): col.image(img,caption=labels[k],use_container_width=True)
-        st.caption('Mavi: YOLO ile örtüşen maske; turkuaz: ROI ile eklenen aday; turuncu: maskesiz YOLO kutusu; gri: ayrı belirsiz adaylar. Derece motoru değişmedi.')
+        st.caption('Mavi: beton hasarı veya YOLO ile desteklenen aday; turkuaz: bölgesel ek aday; sarı: doğrulanmamış bağımsız aday; turuncu: maskesiz YOLO kutusu. Derece motoru değişmedi.')
         with st.expander('Teknik donatı tanısı'): st.json(r['rebar_alignment'])
         st.markdown('**Hasar bulguları**')
         st.dataframe([{'Hasar türü':k,'Model skoru':round(v,3)} for k,v in r['findings']],use_container_width=True)

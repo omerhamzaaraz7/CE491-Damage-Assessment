@@ -22,7 +22,7 @@ def release_model(name):
             finally:
                 tmp.unlink(missing_ok=True)
     return path
-ENGINE_VERSION="2.9.6"
+ENGINE_VERSION="2.9.7"
 from rebar_fusion import fuse_rebar
 from tiling import tiled_masks
 CLASSES=['O','A','B','C','D','SIVA']
@@ -160,7 +160,7 @@ class Engine:
         with self.lock: return self._analyze(data)
     def _analyze(self,data):
         t=time.perf_counter(); im=ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert('RGB'); rgb=np.array(im); h,w=rgb.shape[:2]
-        layers={k:rgb.copy() for k in ['crack','concrete','rebar']}; union=np.zeros((h,w),bool); evidence=[]; errors=list(self.errors); det=[]; crops=[]; rebar_masks=[]; rebar_boxes=[]
+        layers={k:rgb.copy() for k in ['crack','concrete','rebar']}; union=np.zeros((h,w),bool); evidence=[]; errors=list(self.errors); det=[]; crops=[]; rebar_masks=[]; rebar_boxes=[]; damage_masks=[]
         for key,model in self.models.items():
             try:
                 r=model.predict(cv2.cvtColor(rgb,cv2.COLOR_RGB2BGR),imgsz=640,rect=False,conf=.25,device='cpu',retina_masks=True,verbose=False)[0]
@@ -168,6 +168,7 @@ class Engine:
                 for mask,cls,score in zip(r.masks.data.cpu().numpy(),r.boxes.cls.cpu().tolist(),r.boxes.conf.cpu().tolist()):
                     label=str(r.names[int(cls)]); layer='rebar' if key=='rebar' else ('crack' if 'crack' in label.lower() else 'concrete'); mask=cv2.resize(mask,(w,h),interpolation=cv2.INTER_NEAREST)>.5; union|=mask
                     if key=='rebar': rebar_masks.append(mask)
+                    elif layer=='concrete' and any(k in norm(label) for k in ('spall','crush','expos')): damage_masks.append(mask)
                     color={'crack':(255,180,0),'concrete':(255,70,70),'rebar':(35,70,255)}[layer]; layers[layer][mask]=(layers[layer][mask]*.45+np.array(color)*.55).astype(np.uint8)
                     evidence.append(dict(model=key,label=label,score=score,area_px=int(mask.sum())))
             except Exception as e: errors.append(str(e))
@@ -201,7 +202,7 @@ class Engine:
             if rr.masks is None: return []
             return [cv2.resize(m,(crop.shape[1],crop.shape[0]),interpolation=cv2.INTER_NEAREST)>.5 for m in rr.masks.data.cpu().numpy()]
         baseline_rebar=layers['rebar'].copy()
-        layers['rebar'], independent_rebar, fusion_stats=fuse_rebar(rgb,rebar_masks,rebar_boxes,predict_roi)
+        layers['rebar'], independent_rebar, fusion_stats=fuse_rebar(rgb,rebar_masks,rebar_boxes,predict_roi,damage_masks)
 
         tile_stats={}; tile_evidence=[]
         if 'damage' in self.models:
@@ -214,7 +215,7 @@ class Engine:
                     layers[layer][mask]=(rgb[mask]*.45+np.array(color)*.55).astype(np.uint8)
                     tile_evidence.append(dict(model='damage',label=label,score=score,area_px=int(mask.sum()),source='tile_union_candidate'))
             except Exception as e: tile_stats['damage']={'error':str(e)}
-        alignment={'method':'V2.9.6 experimental fusion','input_size':[w,h], 'imgsz':640,'conf':.25,'retina_masks':True,'roi_runs':0,'raw_mask_px':int(np.logical_or.reduce(rebar_masks).sum()) if rebar_masks else 0,'mask_count':len(rebar_masks),'model':self.meta.get('rebar',{}),'tile_diagnostics':tile_stats,'tile_candidates':tile_evidence}
+        alignment={'method':'V2.9.7 experimental fusion','input_size':[w,h], 'imgsz':640,'conf':.25,'retina_masks':True,'roi_runs':0,'raw_mask_px':int(np.logical_or.reduce(rebar_masks).sum()) if rebar_masks else 0,'mask_count':len(rebar_masks),'model':self.meta.get('rebar',{}),'tile_diagnostics':tile_stats,'tile_candidates':tile_evidence}
         alignment.update(fusion_stats)
         pred,grade,priority,yr=combine_yolo(pred,grade,priority,det)
         if errors: grade='undetermined'; priority='review'
