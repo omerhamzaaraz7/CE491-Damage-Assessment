@@ -22,7 +22,7 @@ def release_model(name):
             finally:
                 tmp.unlink(missing_ok=True)
     return path
-ENGINE_VERSION="2.5.1"
+ENGINE_VERSION="2.6"
 CLASSES=['O','A','B','C','D','SIVA']
 # Candidate evidence is NOT a verified engineering measurement.
 import re
