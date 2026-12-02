@@ -103,6 +103,25 @@ def building_scenario(elements, *, category=None, exterior=None, complete=False,
         return out('Ağır Hasar','At least one vertical D or two vertical C on same floor')
     return out('Orta Hasar','C/D present; vertical heavy threshold not met')
 
+def align_rebar(rgb, masks, boxes):
+    """Visual agreement only; boxes are not pixel-level damage labels."""
+    h,w=rgb.shape[:2]; roi=np.zeros((h,w),bool); raw=np.zeros_like(roi)
+    for mask in masks: raw |= mask
+    for k,v,xy in boxes:
+        if k not in ('exposed_rebar','rebar_buckling','rebar_fracture') or v<.25: continue
+        x1,y1,x2,y2=xy; dx=.12*(x2-x1); dy=.12*(y2-y1)
+        a=max(0,int(np.floor(x1-dx))); b=max(0,int(np.floor(y1-dy))); c=min(w,int(np.ceil(x2+dx))); d=min(h,int(np.ceil(y2+dy)))
+        if c>a and d>b: roi[b:d,a:c]=True
+    supported=raw & roi; independent=raw & ~roi
+    out=rgb.copy()
+    for mask,color in [(supported,(35,100,255))]:
+        out[mask]=(out[mask]*.35+np.array(color)*.65).astype(np.uint8)
+    im=Image.fromarray(out); draw=ImageDraw.Draw(im)
+    for k,v,xy in boxes:
+        if k in ('exposed_rebar','rebar_buckling','rebar_fracture') and v>=.25:
+            draw.rectangle(xy,outline='orange',width=max(2,w//250))
+    return np.array(im), {'overlap_px':int(supported.sum()),'independent_px':int(independent.sum()),'yolo_roi_px':int(roi.sum())}
+
 class Engine:
     def __init__(self):
         self.lock=RLock()
@@ -138,13 +157,14 @@ class Engine:
         with self.lock: return self._analyze(data)
     def _analyze(self,data):
         t=time.perf_counter(); im=ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert('RGB'); im.thumbnail((1280,1280)); rgb=np.array(im); h,w=rgb.shape[:2]
-        layers={k:rgb.copy() for k in ['crack','concrete','rebar']}; union=np.zeros((h,w),bool); evidence=[]; errors=list(self.errors); det=[]; crops=[]
+        layers={k:rgb.copy() for k in ['crack','concrete','rebar']}; union=np.zeros((h,w),bool); evidence=[]; errors=list(self.errors); det=[]; crops=[]; rebar_masks=[]; rebar_boxes=[]
         for key,model in self.models.items():
             try:
                 r=model.predict(cv2.cvtColor(rgb,cv2.COLOR_RGB2BGR),imgsz=640,rect=False,conf=.25,device='cpu',retina_masks=True,verbose=False)[0]
                 if r.masks is None: continue
                 for mask,cls,score in zip(r.masks.data.cpu().numpy(),r.boxes.cls.cpu().tolist(),r.boxes.conf.cpu().tolist()):
                     label=str(r.names[int(cls)]); layer='rebar' if key=='rebar' else ('crack' if 'crack' in label.lower() else 'concrete'); mask=cv2.resize(mask,(w,h),interpolation=cv2.INTER_NEAREST)>.5; union|=mask
+                    if key=='rebar': rebar_masks.append(mask)
                     color={'crack':(255,180,0),'concrete':(255,70,70),'rebar':(35,70,255)}[layer]; layers[layer][mask]=(layers[layer][mask]*.45+np.array(color)*.55).astype(np.uint8)
                     evidence.append(dict(model=key,label=label,score=score,area_px=int(mask.sum())))
             except Exception as e: errors.append(str(e))
@@ -169,9 +189,26 @@ class Engine:
         try:
             r=self.yolo.predict(im,imgsz=640,conf=.15,iou=.5,device='cpu',verbose=False)[0]
             for b in r.boxes:
-                k=self.yolo.names[int(b.cls.item())]; v=float(b.conf.item()); xy=b.xyxy[0].tolist(); det.append((k,v))
+                k=self.yolo.names[int(b.cls.item())]; v=float(b.conf.item()); xy=b.xyxy[0].tolist(); det.append((k,v)); rebar_boxes.append((k,v,xy))
                 if v>=.25: draw.rectangle(xy,outline='orange',width=max(2,w//250)); draw.text(tuple(xy[:2]),f'{k} {v:.2f}',fill='orange',stroke_width=2,stroke_fill='black')
         except Exception as e: errors.append(str(e))
+        # Refine only inside YOLO rebar candidates; never paint a box as a mask.
+        refined=[]
+        for k,v,xy in sorted(rebar_boxes,key=lambda b:b[1],reverse=True)[:20]:
+            if k not in ('exposed_rebar','rebar_buckling','rebar_fracture') or v<.25: continue
+            x1,y1,x2,y2=xy; dx=.12*(x2-x1); dy=.12*(y2-y1)
+            a=max(0,int(np.floor(x1-dx))); b=max(0,int(np.floor(y1-dy))); c=min(w,int(np.ceil(x2+dx))); d=min(h,int(np.ceil(y2+dy)))
+            if c-a<8 or d-b<8 or 'rebar' not in self.models: continue
+            if len(refined)>=6: break
+            try:
+                rr=self.models['rebar'].predict(cv2.cvtColor(rgb[b:d,a:c],cv2.COLOR_RGB2BGR),imgsz=640,rect=False,conf=.25,device='cpu',retina_masks=True,verbose=False)[0]
+                merged=np.zeros((h,w),bool)
+                if rr.masks is not None:
+                    for mask in rr.masks.data.cpu().numpy():
+                        merged[b:d,a:c] |= cv2.resize(mask,(c-a,d-b),interpolation=cv2.INTER_NEAREST)>.5
+                refined.append(merged)
+            except Exception as e: errors.append('Rebar ROI: '+str(e))
+        layers['rebar'], alignment=align_rebar(rgb,rebar_masks+refined,rebar_boxes)
         pred,grade,priority,yr=combine_yolo(pred,grade,priority,det)
         if errors: grade='undetermined'; priority='review'
-        return dict(prediction=pred,grade=grade,priority=priority,confidence=confidence,raw=a['prediction'],reason=reason+'; '+yr,errors=errors,evidence=evidence,findings=[(k,v) for k,v in det if v>=.25],seconds=time.perf_counter()-t,images={'Orijinal':im,**{k:Image.fromarray(v) for k,v in layers.items()},'Multiscale':crop_image,'YOLO':yimg})
+        return dict(rebar_alignment=alignment,prediction=pred,grade=grade,priority=priority,confidence=confidence,raw=a['prediction'],reason=reason+'; '+yr,errors=errors,evidence=evidence,findings=[(k,v) for k,v in det if v>=.25],seconds=time.perf_counter()-t,images={'Orijinal':im,**{k:Image.fromarray(v) for k,v in layers.items()},'Multiscale':crop_image,'YOLO':yimg})

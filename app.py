@@ -8,12 +8,28 @@ from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.lib.pagesizes import A4
-st.set_page_config(page_title='CE491 | Hasar analizi',layout='wide')
-st.title('CE491 | Deprem sonrası hasar analizi')
-st.caption('V2.0 • Kategori 1 betonarme • Deneysel ön değerlendirme')
-st.warning('Resmî hasar tespiti veya binaya giriş izni değildir. Görüntüde tespit olmaması güvenli yapı anlamına gelmez.')
+st.set_page_config(page_title='CE491 | Structural Assessment',page_icon='🏗️',layout='wide')
+st.markdown("""<style>
+.block-container{max-width:1250px;padding-top:2rem;padding-bottom:3rem}
+.ce-hero{background:linear-gradient(120deg,#10243a,#214b68);color:white;padding:32px;border-radius:16px;margin-bottom:18px}
+.ce-hero h1{color:white;font-size:2rem;margin:8px 0}.ce-hero p{color:#dbeafe;margin:0}
+.ce-kicker{font-size:.75rem;letter-spacing:.15em;font-weight:700;color:#9ed9ef}
+[data-testid="stMetric"]{border:1px solid #dbe3eb;border-radius:12px;padding:14px}
+</style><div class="ce-hero"><div class="ce-kicker">CE491 / STRUCTURAL ENGINEERING / V2.3</div><h1>Deprem Sonrası Hasar Analizi</h1><p>Görüntü tabanlı eleman analizi ve betonarme yapı ön değerlendirmesi</p></div>""",unsafe_allow_html=True)
+a,b,c=st.columns(3)
+a.metric('01 · Görüntü','Çoklu analiz'); b.metric('02 · Eleman','O–D'); c.metric('03 · Yapı','Kategori 1')
+st.warning('Araştırma amaçlı ön değerlendirme. Resmî hasar tespiti veya binaya giriş izni değildir. Tespit bulunmaması güvenlik göstergesi değildir.')
+with st.sidebar:
+    st.header('CE491 | Analiz merkezi')
+    st.caption('V2.3 • Betonarme yapılar • CPU')
+    st.markdown('**İş akışı**  \n01 Fotoğraf yükleme  \n02 Görüntü analizi  \n03 Yapı bilgileri  \n04 PDF raporu')
+    st.divider()
+    st.markdown('**Hasar haritası renkleri**  \n🟡 Çatlak  \n🔴 Beton / diğer  \n🔵 Donatı  \n🟠 Bölgesel analiz / YOLO')
+    st.caption('Renkler model adaylarını gösterir; doğrulanmış fiziksel ölçüm değildir.')
+st.header('01 / Görüntü yükleme')
+st.caption('Aynı yapıya ait, net ve farklı elemanları gösteren fotoğraflar seçin. En fazla 6 fotoğraf; analiz çözünürlüğü 1280 piksel.')
 root='models-v1'
-st.sidebar.caption('Bulut sürümü • CPU • Görüntüler analiz için 1280 piksele ölçeklenir.')
+
 @st.cache_resource
 def load(root):
     engine=Engine()
@@ -23,6 +39,7 @@ files=st.file_uploader('Fotoğraflar',type=['jpg','jpeg','png','webp'],accept_mu
 key=tuple((f.name,hashlib.sha256(f.getvalue()).hexdigest()) for f in files)
 if len(files)>6:
     st.warning('Bellek sınırı nedeniyle bir seferde en fazla 6 fotoğraf yükleyin.'); st.stop()
+if files: st.caption(f'{len(files)} fotoğraf seçildi')
 if st.button('Analizi başlat',disabled=not files,type='primary'):
     st.session_state.pop('results',None)
     try:
@@ -30,25 +47,31 @@ if st.button('Analizi başlat',disabled=not files,type='primary'):
     except Exception as e:
         st.error(f'Modeller yüklenemedi: {e}'); st.stop()
     results=[]
-    for f in files:
+    progress=st.progress(0,text="Görüntüler işleniyor")
+    for idx,f in enumerate(files):
         try:
             with st.spinner(f'{f.name} analiz ediliyor…'): results.append((f.name,engine.analyze(f.getvalue())))
         except Exception as e: st.error(f'{f.name}: {e}')
+        progress.progress((idx+1)/len(files),text=f'{idx+1}/{len(files)} fotoğraf işlendi')
     st.session_state['results']=(root,key,results,engine.meta)
 saved=st.session_state.get('results')
 if not saved or saved[:2]!=(root,key): st.stop()
 results=saved[2]; meta=saved[3]
 if not results: st.stop()
-labels={'crack':'Çatlak','concrete':'Beton / diğer','rebar':'Donatı','Multiscale':'Bölgesel analiz','YOLO':'Hasar türü','Orijinal':'Orijinal'}
+st.header('02 / Eleman analiz sonuçları')
+a,b,c=st.columns(3)
+a.metric('İşlenen fotoğraf',f'{len(results)}/{len(files)}'); b.metric('Belirsiz ön derece',sum(r['grade']=='undetermined' for _,r in results)); c.metric('Toplam çıkarım',f'{sum(r["seconds"] for _,r in results):.2f} sn')
+labels={'crack':'Çatlak','concrete':'Beton / diğer','rebar':'YOLO destekli donatı','Multiscale':'Bölgesel analiz','YOLO':'Hasar türü','Orijinal':'Orijinal'}
 for i,(name,r) in enumerate(results):
     with st.expander(f'{name} | Tahmin: {r["prediction"]} | Öncelik: {r["priority"]}',expanded=i==0):
         a,b,c=st.columns(3); a.metric('Model tahmini',r['prediction']); b.metric('Ön derece',r['grade']); c.metric('Süre',f'{r["seconds"]:.2f} sn')
         st.caption(f'Tam görüntü sınıflandırıcı skoru: {r["confidence"] if r["confidence"] is not None else "yok"}; nihai tahminin güven olasılığı değildir.')
         for col,(k,img) in zip(st.columns(3),list(r['images'].items())[:3]): col.image(img,caption=labels[k],use_container_width=True)
         for col,(k,img) in zip(st.columns(3),list(r['images'].items())[3:]): col.image(img,caption=labels[k],use_container_width=True)
+        st.caption('Donatı haritası: mavi = YOLO bölgesindeki segmentasyon; turuncu kutu = YOLO donatı adayı. Bölge dışı maskeler gösterilmez. Örtüşme doğrulama değildir.')
         st.write('YOLO adayları:',r['findings']); st.dataframe(r['evidence']); st.caption(r['reason'])
         if r['errors']: st.error('; '.join(r['errors']))
-st.subheader('Yapı hasarı ön değerlendirmesi')
+st.header('03 / Yapı hasarı ön değerlendirmesi')
 st.caption('Yalnızca aynı yapının fotoğrafları. Fotoğraf sayısı eleman sayısı değildir. Eleman kimliği, kat ve tür bilgisi olmadan yapı derecesi hesaplanmaz.')
 category=st.checkbox('Yapının Kategori 1 betonarme olduğu doğrulandı')
 ex=st.selectbox('Dış inceleme sonucu',['Bilinmiyor','clear','Yıkık','Acil Yıktırılacak','Ağır Hasar'],format_func=lambda x:'Dış tehlike bulgusu yok (gözlem)' if x=='clear' else x)
@@ -70,11 +93,12 @@ def pdf():
     buf=io.BytesIO(); font='/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'; pdfmetrics.registerFont(TTFont('CE491',font)); styles=getSampleStyleSheet()
     for s in styles.byName.values(): s.fontName='CE491'
     def para(t,style='BodyText'): return Paragraph(escape(str(t)),styles[style])
-    story=[para('CE491 — Hasar analizi / V2.0','Title'),para('Deneysel ön değerlendirme. Resmî hasar tespiti veya giriş izni değildir.'),para('Yapı: '+scenario['scenario']),para(scenario['reason']),Spacer(1,12)]
+    story=[para('CE491 — Hasar analizi / V2.3','Title'),para('Deneysel ön değerlendirme. Resmî hasar tespiti veya giriş izni değildir.'),para('Yapı: '+scenario['scenario']),para(scenario['reason']),Spacer(1,12)]
     for name,r in results:
-        story.extend([PageBreak(),para(name,'Heading2'),para(f"Tahmin: {r['prediction']} | Ön derece: {r['grade']} | Öncelik: {r['priority']} | {r['seconds']:.2f} sn"),para(r['reason']),para(str(r['findings'])),para('; '.join(r['errors']))])
+        story.extend([PageBreak(),para(name,'Heading2'),para(f"Tahmin: {r['prediction']} | Ön derece: {r['grade']} | Öncelik: {r['priority']} | {r['seconds']:.2f} sn"),para(r['reason']),para(str(r['findings'])),para('Donatı: mavi YOLO bölgesindeki segmentasyon, turuncu YOLO kutusu. Bölge dışı maskeler gösterilmez. Örtüşme doğrulama değildir.'),para('; '.join(r['errors']))])
         for k,img in r['images'].items():
             b=io.BytesIO(); img.thumbnail((1000,1000)) if False else None; img.save(b,format='JPEG',quality=85); b.seek(0); scale=min(450/img.width,200/img.height); story.extend([para(labels[k]),PDFImage(b,width=img.width*scale,height=img.height*scale),Spacer(1,8)])
     SimpleDocTemplate(buf,pagesize=A4).build(story); return buf.getvalue()
+st.header('04 / Analiz raporu')
 try: st.download_button('PDF raporunu indir',pdf(),'CE491_Analiz.pdf','application/pdf')
 except Exception as e: st.error(f'PDF oluşturulamadı: {e}')
