@@ -22,7 +22,7 @@ def release_model(name):
             finally:
                 tmp.unlink(missing_ok=True)
     return path
-ENGINE_VERSION="2.9.4"
+ENGINE_VERSION="2.9.5"
 from tiling import tiled_masks
 CLASSES=['O','A','B','C','D','SIVA']
 # Candidate evidence is NOT a verified engineering measurement.
@@ -158,7 +158,7 @@ class Engine:
     def analyze(self,data):
         with self.lock: return self._analyze(data)
     def _analyze(self,data):
-        t=time.perf_counter(); im=ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert('RGB'); im.thumbnail((1280,1280)); rgb=np.array(im); h,w=rgb.shape[:2]
+        t=time.perf_counter(); im=ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert('RGB'); rgb=np.array(im); h,w=rgb.shape[:2]
         layers={k:rgb.copy() for k in ['crack','concrete','rebar']}; union=np.zeros((h,w),bool); evidence=[]; errors=list(self.errors); det=[]; crops=[]; rebar_masks=[]; rebar_boxes=[]
         for key,model in self.models.items():
             try:
@@ -194,41 +194,19 @@ class Engine:
                 k=self.yolo.names[int(b.cls.item())]; v=float(b.conf.item()); xy=b.xyxy[0].tolist(); det.append((k,v)); rebar_boxes.append((k,v,xy))
                 if v>=.25: draw.rectangle(xy,outline='orange',width=max(2,w//250)); draw.text(tuple(xy[:2]),f'{k} {v:.2f}',fill='orange',stroke_width=2,stroke_fill='black')
         except Exception as e: errors.append(str(e))
-        # Refine only inside YOLO rebar candidates; never paint roi_x1 box as roi_x1 mask.
-        refined=[]
-        for k,v,xy in sorted(rebar_boxes,key=lambda roi_y1:roi_y1[1],reverse=True):
-            if k not in ('exposed_rebar','rebar_buckling','rebar_fracture') or v<.25: continue
-            x1,y1,x2,y2=xy; dx=.12*(x2-x1); dy=.12*(y2-y1)
-            roi_x1=max(0,int(np.floor(x1-dx))); roi_y1=max(0,int(np.floor(y1-dy))); roi_x2=min(w,int(np.ceil(x2+dx))); roi_y2=min(h,int(np.ceil(y2+dy)))
-            if roi_x2-roi_x1<8 or roi_y2-roi_y1<8 or 'rebar' not in self.models: continue
-            if len(refined)>=6: break
-            try:
-                rr=self.models['rebar'].predict(cv2.cvtColor(rgb[roi_y1:roi_y2,roi_x1:roi_x2],cv2.COLOR_RGB2BGR),imgsz=640,rect=False,conf=.25,device='cpu',retina_masks=True,verbose=False)[0]
-                merged=np.zeros((h,w),bool)
-                if rr.masks is not None:
-                    for mask in rr.masks.data.cpu().numpy():
-                        merged[roi_y1:roi_y2,roi_x1:roi_x2] |= cv2.resize(mask,(roi_x2-roi_x1,roi_y2-roi_y1),interpolation=cv2.INTER_NEAREST)>.5
-                refined.append(merged)
-            except Exception as e: errors.append('Rebar ROI: '+str(e))
+        # V1.0 rebar rendering above is retained unchanged. No ROI or tiling for rebar.
         tile_stats={}; tile_evidence=[]
-        for key,model in self.models.items():
+        if 'damage' in self.models:
             try:
-                found,runs=tiled_masks(model,rgb,key,None)
-                tile_stats[key]={'runs':runs,'labels':len(found)}
+                found,runs=tiled_masks(self.models['damage'],rgb,'damage',None)
+                tile_stats['damage']={'runs':runs,'labels':len(found)}
                 for label,mask,score in found:
-                    layer='rebar' if key=='rebar' else ('crack' if 'crack' in label.lower() else 'concrete')
-                    if key=='rebar': rebar_masks.append(mask)
-                    else:
-                        color={'crack':(255,180,0),'concrete':(255,70,70)}[layer]
-                        layers[layer][mask]=(rgb[mask]*.45+np.array(color)*.55).astype(np.uint8)
-                    tile_evidence.append(dict(model=key,label=label,score=score,area_px=int(mask.sum()),source='tile_union_candidate'))
-            except Exception as e:
-                tile_stats[key]={'error':str(e)}
-        layers['rebar'], alignment=align_rebar(rgb,rebar_masks+refined,rebar_boxes)
-        alignment['tile_diagnostics']=tile_stats
-        alignment['tile_candidates']=tile_evidence
-        alignment["roi_runs"]=len(refined)
-        alignment["raw_mask_px"]=int(np.logical_or.reduce(rebar_masks).sum()) if rebar_masks else 0
+                    layer='crack' if 'crack' in label.lower() else 'concrete'
+                    color={'crack':(255,180,0),'concrete':(255,70,70)}[layer]
+                    layers[layer][mask]=(rgb[mask]*.45+np.array(color)*.55).astype(np.uint8)
+                    tile_evidence.append(dict(model='damage',label=label,score=score,area_px=int(mask.sum()),source='tile_union_candidate'))
+            except Exception as e: tile_stats['damage']={'error':str(e)}
+        alignment={'method':'V1.0 direct segmentation','input_size':[w,h], 'imgsz':640,'conf':.25,'retina_masks':True,'roi_runs':0,'raw_mask_px':int(np.logical_or.reduce(rebar_masks).sum()) if rebar_masks else 0,'mask_count':len(rebar_masks),'model':self.meta.get('rebar',{}),'tile_diagnostics':tile_stats,'tile_candidates':tile_evidence}
         pred,grade,priority,yr=combine_yolo(pred,grade,priority,det)
         if errors: grade='undetermined'; priority='review'
         return dict(rebar_alignment=alignment,prediction=pred,grade=grade,priority=priority,confidence=confidence,raw=a['prediction'],reason=reason+'; '+yr,errors=errors,evidence=evidence,findings=[(k,v) for k,v in det if v>=.25],seconds=time.perf_counter()-t,images={'Orijinal':im,**{k:Image.fromarray(v) for k,v in layers.items()},'Multiscale':crop_image,'YOLO':yimg})
