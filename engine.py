@@ -22,7 +22,7 @@ def release_model(name):
             finally:
                 tmp.unlink(missing_ok=True)
     return path
-ENGINE_VERSION="2.4"
+ENGINE_VERSION="2.4.1"
 CLASSES=['O','A','B','C','D','SIVA']
 # Candidate evidence is NOT a verified engineering measurement.
 import re
@@ -193,20 +193,20 @@ class Engine:
                 k=self.yolo.names[int(b.cls.item())]; v=float(b.conf.item()); xy=b.xyxy[0].tolist(); det.append((k,v)); rebar_boxes.append((k,v,xy))
                 if v>=.25: draw.rectangle(xy,outline='orange',width=max(2,w//250)); draw.text(tuple(xy[:2]),f'{k} {v:.2f}',fill='orange',stroke_width=2,stroke_fill='black')
         except Exception as e: errors.append(str(e))
-        # Refine only inside YOLO rebar candidates; never paint a box as a mask.
+        # Refine only inside YOLO rebar candidates; never paint roi_x1 box as roi_x1 mask.
         refined=[]
-        for k,v,xy in sorted(rebar_boxes,key=lambda b:b[1],reverse=True):
+        for k,v,xy in sorted(rebar_boxes,key=lambda roi_y1:roi_y1[1],reverse=True):
             if k not in ('exposed_rebar','rebar_buckling','rebar_fracture') or v<.25: continue
             x1,y1,x2,y2=xy; dx=.12*(x2-x1); dy=.12*(y2-y1)
-            a=max(0,int(np.floor(x1-dx))); b=max(0,int(np.floor(y1-dy))); c=min(w,int(np.ceil(x2+dx))); d=min(h,int(np.ceil(y2+dy)))
-            if c-a<8 or d-b<8 or 'rebar' not in self.models: continue
+            roi_x1=max(0,int(np.floor(x1-dx))); roi_y1=max(0,int(np.floor(y1-dy))); roi_x2=min(w,int(np.ceil(x2+dx))); roi_y2=min(h,int(np.ceil(y2+dy)))
+            if roi_x2-roi_x1<8 or roi_y2-roi_y1<8 or 'rebar' not in self.models: continue
             if len(refined)>=6: break
             try:
-                rr=self.models['rebar'].predict(cv2.cvtColor(rgb[b:d,a:c],cv2.COLOR_RGB2BGR),imgsz=640,rect=False,conf=.25,device='cpu',retina_masks=True,verbose=False)[0]
+                rr=self.models['rebar'].predict(cv2.cvtColor(rgb[roi_y1:roi_y2,roi_x1:roi_x2],cv2.COLOR_RGB2BGR),imgsz=640,rect=False,conf=.25,device='cpu',retina_masks=True,verbose=False)[0]
                 merged=np.zeros((h,w),bool)
                 if rr.masks is not None:
                     for mask in rr.masks.data.cpu().numpy():
-                        merged[b:d,a:c] |= cv2.resize(mask,(c-a,d-b),interpolation=cv2.INTER_NEAREST)>.5
+                        merged[roi_y1:roi_y2,roi_x1:roi_x2] |= cv2.resize(mask,(roi_x2-roi_x1,roi_y2-roi_y1),interpolation=cv2.INTER_NEAREST)>.5
                 refined.append(merged)
             except Exception as e: errors.append('Rebar ROI: '+str(e))
         layers['rebar'], alignment=align_rebar(rgb,refined,rebar_boxes)
